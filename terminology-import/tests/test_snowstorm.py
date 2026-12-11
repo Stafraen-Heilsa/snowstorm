@@ -28,10 +28,14 @@ class FakeSnowstorm:
             def answer(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 fake.requests.append({"method": self.command, "path": self.path,
-                                      "content_type": self.headers.get("Content-Type"), "body": body})
+                                      "content_type": self.headers.get("Content-Type"), "body": body,
+                                      "accept_language": self.headers.get("Accept-Language")})
                 response = fake.responses.get(self.path.split("?")[0], (404, b"not found"))
-                status, response_body = response() if callable(response) else response
+                response = response() if callable(response) else response
+                status, response_body = response[0], response[1]
                 self.send_response(status)
+                for name, value in (response[2] if len(response) > 2 else {}).items():
+                    self.send_header(name, value)
                 self.send_header("Content-Length", str(len(response_body)))
                 self.end_headers()
                 self.wfile.write(response_body)

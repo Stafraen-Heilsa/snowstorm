@@ -4,7 +4,7 @@ import sys
 import json
 import os
 
-from terminology_import import fhir_package, icd10, skafl, snowstorm
+from terminology_import import fhir_package, icd10, skafl, snomed_translation, snowstorm
 
 
 def main(argv=None):
@@ -41,10 +41,24 @@ def main(argv=None):
     load_parser.add_argument("--to", required=True, metavar="SNOWSTORM_URL")
     load_parser.set_defaults(run=_load)
 
+    sct_parser = commands.add_parser(
+        "snomed-translation", help="Icelandic SNOMED CT terms from a spreadsheet, as an RF2 extension delta.")
+    sct_parser.add_argument("--xlsx", required=True, help="Spreadsheet with the sheet 'Allar færslur'.")
+    sct_parser.add_argument("--namespace", required=True,
+                            help="7-digit SNOMED CT extension namespace the new ids are minted in.")
+    sct_parser.add_argument("--effective-time", required=True, help="Release date of the delta, YYYYMMDD.")
+    sct_parser.add_argument("--out", required=True, help="Zip to write, e.g. out/snomedct-is-delta.zip.")
+    sct_parser.add_argument("--load", metavar="SNOWSTORM_URL",
+                            help="Also import the delta into this Snowstorm (needs a writable instance).")
+    sct_parser.add_argument("--code-system", default="SNOMEDCT-IS", help="Extension code system short name.")
+    sct_parser.add_argument("--branch", default="MAIN/SNOMEDCT-IS", help="Branch of the extension code system.")
+    sct_parser.set_defaults(run=_snomed_translation)
+
     args = parser.parse_args(argv)
     try:
         args.run(args)
-    except (icd10.SourceError, skafl.SkaflError, snowstorm.SnowstormError) as error:
+    except (icd10.SourceError, skafl.SkaflError, snomed_translation.TranslationError,
+            snowstorm.SnowstormError) as error:
         print("error: %s" % error, file=sys.stderr)
         return 1
     return 0
@@ -98,3 +112,34 @@ def _load_package(package_path, url, expected, load_url):
         raise snowstorm.SnowstormError(
             "expected %d concepts in %s after the load but found %d." % (expected, load_url, found))
     print("Loaded. %s holds %d concepts for %s." % (load_url, found, url))
+
+
+def _snomed_translation(args):
+    terms = snomed_translation.read_terms(args.xlsx)
+    codes = {t["code"] for t in terms}
+    print("Read %d Icelandic terms for %d concepts from %s." % (len(terms), len(codes), args.xlsx))
+    if args.load:
+        parent = args.branch.rsplit("/", 1)[0]
+        missing = codes - snowstorm.existing_concepts(args.load, parent, codes)
+        if missing:
+            print("Skipping %d concepts that %s does not have on %s, e.g. %s." % (
+                len(missing), args.load, parent, ", ".join(sorted(missing)[:5])))
+            terms = [t for t in terms if t["code"] not in missing]
+    files, ids = snomed_translation.build_delta(terms, args.namespace, args.effective_time)
+    snomed_translation.write_zip(args.out, files)
+    accept = "is-X-%s,en-X-%s" % (ids["refset"], snomed_translation.US_ENGLISH)
+    print("Wrote %s: %d descriptions, module %s, Icelandic language reference set %s." % (
+        args.out, len(terms), ids["module"], ids["refset"]))
+    print("Ask Snowstorm for Icelandic with: Accept-Language: %s" % accept)
+    if not args.load:
+        return
+    if snowstorm.ensure_code_system(args.load, args.code_system, args.branch, "is", "is"):
+        print("Created code system %s on %s." % (args.code_system, args.branch))
+    print("Importing into %s on %s ..." % (args.load, args.branch))
+    import_id = snowstorm.import_rf2_delta(args.load, args.branch, args.out)
+    sample = next(t for t in terms if t["main"])
+    term, lang = snowstorm.preferred_term(args.load, args.branch, sample["code"], accept)
+    if lang != "is":
+        raise snowstorm.SnowstormError("import %s completed but %s still shows %r (%s)." % (
+            import_id, sample["code"], term, lang))
+    print("Imported (%s). %s now shows %r." % (import_id, sample["code"], term))
