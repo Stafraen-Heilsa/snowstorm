@@ -90,6 +90,42 @@ that is not in the file.
   ignoring case (`kól` finds `Kólera`). It finds nothing for two or more words, for a code (`J45`),
   for an English name, or when accents are left out (`rikjandi`).
 
+## Icelandic SNOMED CT terms (allergies)
+
+`snomed-translation` turns a spreadsheet of Icelandic SNOMED CT terms (sheet `Allar færslur`, as in
+`SNOMED_ofnaemi_flokkad.xlsx`) into an RF2 **delta of an Iceland extension** and can import it into Snowstorm.
+
+```sh
+# Build only
+python -m terminology_import snomed-translation --xlsx SNOMED_ofnaemi_flokkad.xlsx \
+  --namespace <7-digit namespace> --effective-time 20261211 --out out/snomedct-is-delta.zip
+
+# Build, then import into a writable Snowstorm (not the read-only instance)
+python -m terminology_import snomed-translation --xlsx SNOMED_ofnaemi_flokkad.xlsx \
+  --namespace <7-digit namespace> --effective-time 20261211 --out out/snomedct-is-delta.zip \
+  --load http://localhost:8080
+```
+
+What the delta holds:
+
+| | |
+|---|---|
+| Code system / branch | `SNOMEDCT-IS` on `MAIN/SNOMEDCT-IS` (created on first load) |
+| New concepts | the extension module and the Icelandic language reference set, in `--namespace` |
+| Descriptions | every Icelandic term as a synonym (`languageCode` `is`) of the International concept |
+| Acceptability | `Aðalþýðing` is PREFERRED in the Icelandic language reference set, synonyms ACCEPTABLE |
+
+The command prints the `Accept-Language` value to use, `is-X-<refset id>,en-X-900000000000509007`.
+Snowstorm then returns the Icelandic preferred term where there is one and the US English one otherwise.
+Read from the `MAIN/SNOMEDCT-IS` branch, not `MAIN`.
+
+- `--namespace` must be the namespace SNOMED International issued to Iceland. Ids minted in someone
+  else's namespace would clash with theirs.
+- With `--load`, codes that Snowstorm does not have on `MAIN` (e.g. from another extension) are skipped
+  and listed.
+- Ids come from the code and term, so loading a new version of the spreadsheet updates the same
+  descriptions. A term removed from the spreadsheet stays in Snowstorm until it is inactivated.
+
 ## Tests
 
 ```sh
